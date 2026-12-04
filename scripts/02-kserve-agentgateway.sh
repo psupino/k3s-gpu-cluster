@@ -10,6 +10,13 @@ CERT_MANAGER_VERSION=v1.21.3
 KSERVE_VERSION=v0.21.0
 AGENTGATEWAY_VERSION=v1.8.1
 
+# Senza kubeconfig kubectl ripiega su localhost:8080 e fallisce a metà: fermarsi subito.
+if ! kubectl get --raw /readyz >/dev/null 2>&1; then
+  echo "ERRORE: kubectl non raggiunge il cluster. Prepara il kubeconfig (README, passo 0):" >&2
+  echo "  mkdir -p ~/.kube && sudo k3s kubectl config view --raw > ~/.kube/config && chmod 600 ~/.kube/config && export KUBECONFIG=~/.kube/config" >&2
+  exit 1
+fi
+
 echo "==> Gateway API CRDs ${GATEWAY_API_VERSION}"
 kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml"
 
