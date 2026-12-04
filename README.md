@@ -72,6 +72,11 @@ cert-manager, KServe e agentgateway sono Running. Il primo `ErrImagePull` di `cr
 
 Al rilancio `helm upgrade kserve-llmisvc-resources` (Helm 4, server-side apply) va in conflitto con `kubectl` sulla CRD `inferencepools`: il passo GAIE con `--force-conflicts` ne aveva preso la proprietà. Lo script si fermava prima di applicare `AgentgatewayParameters`, quindi il Service del Gateway, cancellato a mano, è stato ricreato `LoadBalancer`. Primo fix: `--force-conflicts` solo su quel `helm upgrade`. Al lancio successivo è fallito `kserve-runtime-configs`, in conflitto con il controller KServe (`manager`), che normalizza le CPU nelle `LLMInferenceServiceConfig`. Fix definitivo: `--force-conflicts` su tutti gli `helm upgrade`. I valori del chart vengono riaffermati e il passo GAIE riporta la CRD InferencePool alla v1.6.2.
 
+### 2026-12-04 — Device plugin in crash
+
+- `nvidia-smi` sull'host restituisce `Driver/library version mismatch` (libreria NVML 595.112): il driver è stato aggiornato, ma il modulo del kernel caricato è ancora quello vecchio. Fix: riavviare, poi `sudo apt-mark hold` sui pacchetti del driver per evitare aggiornamenti automatici.
+- La patch `runtimeClassName: nvidia` sul DaemonSet del device plugin non era stata applicata.
+
 ## Prossimi passi: GPU
 
 1. Runtime: `sudo k3s kubectl get runtimeclass` deve mostrare `nvidia`. Se manca, eseguire `sudo systemctl restart k3s`.
