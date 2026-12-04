@@ -23,7 +23,7 @@ spec:
       - name: storage-initializer
         resources:
           limits:
-            memory: 8Gi
+            memory: 12Gi
     containers:
       - name: main
         image: vllm/vllm-openai:v0.34.0   # versione fissata: include i parser gemma4

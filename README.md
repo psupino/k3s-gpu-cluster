@@ -138,7 +138,7 @@ Differenze rispetto al manifest di partenza:
 - Rimossi `--dtype auto` (è il default) e `--quantization compressed-tensors` (vLLM la legge da `config.json`).
 - Aggiunto il Namespace `llmisvc`.
 - `securityContext.runAsNonRoot: false` resta necessario: il template KServe imposta `true` e l'immagine vllm-openai gira come root.
-- `initContainers` `storage-initializer` con `limits.memory: 8Gi`: con il limite di default il download andava in `Init:OOMKilled`. Il controller unisce il container con quello che genera (`MergeContainerWithPatch` in `workload_storage.go`).
+- `initContainers` `storage-initializer` con `limits.memory: 12Gi`: con il limite di default, e poi anche con 8Gi, il download andava in `Init:OOMKilled`. La memoria cresce con la cache di scrittura del file (10 GB in un solo `model.safetensors`) e con i buffer dei download paralleli di huggingface_hub (hf_xet). Il controller unisce il container con quello che genera (`MergeContainerWithPatch` in `workload_storage.go`).
 ```bash
 kubectl apply -f manifests/gemma-4-12b.yaml
 kubectl wait --for=condition=Ready llminferenceservice/gemma-4-12b-qat-gpu -n llmisvc --timeout=30m
