@@ -17,6 +17,7 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Test `mock-llm` | ⏳ da fare |
 | Gemma 4 12B su GPU | ✅ risponde via Gateway (`hf://`, download HTTP lento) |
 | Ministral 3 8B da PVC | ⏳ manifest pronti |
+| kagent 1.0.1 + Agent Substrate 1.0.0 | ✅ installati con `kagent install`; agent su Gemma via KServe, UI via tunnel SSH |
 
 ## Diario
 
@@ -169,4 +170,45 @@ kubectl wait --for=condition=Ready llminferenceservice/ministral-3-8b-gpu -n llm
 GW=$(kubectl get svc -n kserve kserve-ingress-gateway -o jsonpath='{.spec.clusterIP}')
 curl -sS http://$GW/llmisvc/ministral-3-8b-gpu/v1/chat/completions -H "Content-Type: application/json" \
   -d '{"model":"ministral-3-8b","messages":[{"role":"user","content":"Ciao! In una frase: chi sei?"}],"max_tokens":200}'
+```
+
+## kagent 1.0 con Agent Substrate
+
+kagent 1.0.1 esegue ogni agent su Agent Substrate 1.0.0, in sandbox gVisor sospese quando sono inattive. Il provider di default è il nostro KServe: Gemma 4 12B dietro agentgateway, che espone un'API compatibile con OpenAI, senza chiave.
+
+File in [`kagent/`](kagent/):
+
+- [`kagent-values.yaml`](kagent/kagent-values.yaml): valori per il chart kagent. Il ModelConfig `default-model-config` usa `provider: OpenAI` con `baseUrl` uguale al Service del Gateway KServe, `apiFormat: chatCompletions` (la CLI imposterebbe `responses`, pensato per gpt-5-mini) e `apiKeySecretRef: ""` (nessun Secret).
+- [`kagent-config.yaml`](kagent/kagent-config.yaml): configurazione della CLI che passa quei valori a `kagent install`.
+- [`export/`](kagent/export/): comandi Helm e valori di ogni release, generati con `--dry-run`. È il record dell'installazione e non contiene segreti (la chiave è solo il riferimento `${OPENAI_API_KEY}`).
+- [`gemma-agent.yaml`](kagent/gemma-agent.yaml): AgentTemplate e Agent `gemma-assistant` sulla Harness `kagent-default`.
+
+Installazione (opzione "CLI con Postgres di sviluppo"):
+
+```bash
+curl -sL https://kagent.dev/install | bash -s -- --version v1.0.1
+cd ~/k3s-gpu-cluster/kagent
+kagent --config kagent-config.yaml install --namespace kagent --dry-run --output-dir ./export   # solo export, non tocca il cluster
+OPENAI_API_KEY=unused kagent --config kagent-config.yaml install
+kubectl apply -f gemma-agent.yaml
+```
+
+- `OPENAI_API_KEY` deve essere non vuota, altrimenti la CLI si ferma. Il valore non viene usato: senza `apiKeySecretRef` il chart non crea il Secret.
+- La CLI installa, nell'ordine: CRD, chiavi CA/JWT di Substrate, controller dei Pod Certificate, Postgres di sviluppo (`kagent-postgresql`, 500Mi, accesso con Pod Certificate), `atelet`, Substrate e kagent, con la WorkerPool gVisor `kagent-default` e le Harness `kagent-default`, `codex-default` e `claude-default`. Prerequisiti verificati: Kubernetes 1.37 (API `ClusterTrustBundle` e `PodCertificateRequest`) e dominio `cluster.local`.
+- Il Postgres di sviluppo non ha `pgvector` (niente memoria a lungo termine) e, se si perde il suo volume, si perdono tutte le sessioni. Per usare un Postgres esistente: `--skip-database-setup`, dopo aver eseguito gli script SQL di kagent e Substrate e creato i Secret `kagent-postgres-owner`, `kagent-postgres-readwrite` (namespace `kagent`), `substrate-postgres-owner` e `substrate-postgres-readwrite` (namespace `ate-system`).
+- Dopo l'installazione le release si gestiscono solo con Helm (`export/install.sh` o `helm upgrade`): rilanciare `kagent install` sovrascriverebbe le modifiche fatte ai valori.
+- Gli agent escono solo dal gateway di uscita di Substrate (`atenet-egress`), che consente le destinazioni ricavate dal ModelConfig: `kserve-ingress-gateway.kserve.svc.cluster.local:80` è consentito senza configurazione. Le richieste negate compaiono come 403 in `kubectl logs -n ate-system deploy/atenet-egress -c agentgateway`.
+- kagent manda sempre una lista di tool con `tool_choice: auto`: vLLM deve avere `--enable-auto-tool-choice` e il parser giusto (Gemma: `gemma4`). Se si sostituisce Gemma con Ministral, va aggiornato anche il ModelConfig.
+
+Chat da CLI (sul server):
+
+```bash
+export SESSION_ID=$(kagent agent session create --agent gemma-assistant -o json | jq -r '.session.id')
+kagent agent invoke --session $SESSION_ID --task "Quanto fa 2+2?"
+```
+
+UI dal proprio PC, senza esporre porte: port-forward su `localhost` del server dentro un tunnel SSH, poi http://localhost:8082. Il comando lanciato via SSH non carica il profilo, quindi il kubeconfig va passato esplicitamente (altrimenti il `kubectl` di k3s legge `/etc/rancher/k3s/k3s.yaml`, leggibile solo da root).
+
+```bash
+ssh -L 8082:localhost:8082 psupino@<IP-server> kubectl --kubeconfig .kube/config port-forward -n kagent svc/kagent-ui 8082:8080
 ```

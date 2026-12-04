@@ -1,0 +1,9 @@
+providers:
+  default: openAI
+  openAI:
+    apiKeySecretKey: ""
+    apiKeySecretRef: ""
+    config:
+      apiFormat: chatCompletions
+      baseUrl: http://kserve-ingress-gateway.kserve.svc.cluster.local/llmisvc/gemma-4-12b-qat-gpu/v1
+    model: gemma-4-12b

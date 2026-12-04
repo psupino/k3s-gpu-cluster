@@ -1,0 +1,32 @@
+config:
+  server:
+    grpcReflection: true
+  substrate:
+    apiEndpoint: dns:///api.ate-system.svc:443
+    routerUrl: https://atenet-router.ate-system.svc:443
+controller:
+  substrateClientCertificate:
+    enabled: true
+database:
+  postgres:
+    clientCertificate:
+      enabled: true
+harnesses:
+  enabled: true
+providers:
+  azureOpenAI:
+    config:
+      apiVersion: "2024-10-21"
+    model: gpt-5-mini
+  default: openAI
+  openAI:
+    apiKey: ${OPENAI_API_KEY}
+    apiKeySecretKey: ""
+    apiKeySecretRef: ""
+    config:
+      apiFormat: chatCompletions
+      baseUrl: http://kserve-ingress-gateway.kserve.svc.cluster.local/llmisvc/gemma-4-12b-qat-gpu/v1
+    model: gemma-4-12b
+substrateWorkerPool:
+  create: true
+  workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0

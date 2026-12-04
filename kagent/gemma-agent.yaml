@@ -1,0 +1,24 @@
+# Primo agent: runtime nativo kagent (Harness kagent-default, creata dall'installazione)
+# con Gemma 4 12B da KServe (ModelConfig default-model-config).
+apiVersion: api.kagent.dev/v1alpha3
+kind: AgentTemplate
+metadata:
+  name: gemma-assistant
+  namespace: kagent
+spec:
+  description: Assistente su Gemma 4 12B servito da KServe
+  modelConfig:
+    name: default-model-config
+  systemPrompt: Sei un assistente conciso. Rispondi in italiano.
+---
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: gemma-assistant
+  namespace: kagent
+spec:
+  template:
+    ref:
+      name: gemma-assistant
+  harnessRef:
+    name: kagent-default

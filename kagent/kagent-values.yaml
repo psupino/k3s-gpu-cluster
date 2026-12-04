@@ -1,0 +1,10 @@
+# Provider di default: Gemma 4 12B servito da KServe dietro agentgateway (API compatibile OpenAI, senza chiave).
+providers:
+  default: openAI
+  openAI:
+    model: gemma-4-12b            # spec.model.name del LLMInferenceService
+    apiKeySecretRef: ""           # niente Secret: il Gateway KServe non chiede chiavi
+    apiKeySecretKey: ""
+    config:
+      baseUrl: http://kserve-ingress-gateway.kserve.svc.cluster.local/llmisvc/gemma-4-12b-qat-gpu/v1
+      apiFormat: chatCompletions  # la CLI imposta "responses" (per gpt-5-mini)
