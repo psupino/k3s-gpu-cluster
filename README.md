@@ -6,14 +6,14 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 
 | Area | Stato |
 |------|-------|
-| Installazione k3s | ✅ fatto |
-| Porte TCP solo su localhost | ✅ verificato con `ss` |
+| Installazione k3s | 🔧 da reinstallare senza `--bind-address` (vedi diario) |
+| Firewall (ufw) | ⏳ da attivare: ora è lui a chiudere 6443/10250 |
 | Flannel VXLAN 8472/udp | ⏳ da verificare |
 | Test porte dall'esterno | ⏳ da fare |
 | Runtime NVIDIA rilevato | ⏳ da verificare |
 | Device plugin NVIDIA | ⏳ da installare |
 | Pod di test `nvidia-smi` | ⏳ da fare |
-| KServe + agentgateway (Helm) | ⏳ script pronto, da eseguire |
+| KServe + agentgateway (Helm) | ⏳ primo tentativo fallito, da rilanciare dopo il fix |
 | Test `mock-llm` | ⏳ da fare |
 
 ## Diario
@@ -36,6 +36,26 @@ Restano da controllare:
 
 - **Flannel VXLAN (8472/udp)**: è un socket del kernel e il grep sopra non lo mostra. Comando: `sudo ss -uln | grep 8472`. Se è su `0.0.0.0`, chiuderlo dal firewall oppure (solo con nodo singolo) reinstallare aggiungendo `--flannel-backend=host-gw`.
 - **NodePort e test esterno**: le NodePort usano regole iptables, non socket, quindi `ss` non le mostra. Da un'altra macchina: `nc -zv -w3 <IP_PUBBLICO> 6443 10250 80 443`, con tutte le porte chiuse o in timeout.
+
+### 2026-12-04 — Problema: i pod non raggiungono l'API server
+
+Dopo il primo lancio dello script: `coredns` non Ready, `local-path-provisioner`, `metrics-server`, `helm-install-gateway-api-crd` e `cert-manager-cainjector` in CrashLoop.
+
+**Causa:** `--bind-address 127.0.0.1` lega API server e kubelet a localhost, ma i pod raggiungono l'API tramite il Service `kubernetes` (10.43.0.1), che punta all'IP del nodo. Da dentro un pod `127.0.0.1` è il pod stesso, quindi la connessione fallisce. Allo stesso modo `metrics-server` non raggiunge il kubelet su `<IP nodo>:10250`. Lezione: su k3s non si chiude l'API server con il bind, lo si chiude col firewall.
+
+**Seconda scoperta:** k3s v1.37 include già i CRD Gateway API (HelmChart `gateway-api-crd`, chart 1.7.1, con `takeOwnership` e `forceConflicts`). Sovrascriverebbe i CRD installati dal nostro script. Lo disabilitiamo, così la versione la decide solo lo script.
+
+**Fix:** reinstallazione (rilanciare lo script di install aggiorna il servizio esistente) + firewall:
+
+```bash
+curl -sfL https://get.k3s.io | sh -s - --disable traefik --disable servicelb --disable gateway-api-crd --kube-proxy-arg nodeport-addresses=127.0.0.1/32
+
+sudo ufw allow OpenSSH
+sudo ufw allow from 10.42.0.0/16   # pod
+sudo ufw allow from 10.43.0.0/16   # service
+sudo ufw default deny incoming
+sudo ufw enable
+```
 
 ## Prossimi passi: GPU
 
