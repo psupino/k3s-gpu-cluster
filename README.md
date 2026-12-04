@@ -42,18 +42,18 @@ Restano da controllare:
 1. Runtime: `sudo k3s kubectl get runtimeclass` deve mostrare `nvidia`. Se manca, eseguire `sudo systemctl restart k3s`.
 2. Device plugin:
    ```bash
-   sudo k3s kubectl create -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml
+   sudo k3s kubectl create -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.20.2/deployments/static/nvidia-device-plugin.yml
    sudo k3s kubectl -n kube-system patch ds nvidia-device-plugin-daemonset --type merge -p '{"spec":{"template":{"spec":{"runtimeClassName":"nvidia"}}}}'
    sudo k3s kubectl describe node | grep nvidia.com/gpu
    ```
 3. Test:
    ```bash
-   sudo k3s kubectl run gpu-test --rm -it --restart=Never --image=nvidia/cuda:12.4.1-base-ubuntu22.04 --overrides='{"spec":{"runtimeClassName":"nvidia","containers":[{"name":"gpu-test","image":"nvidia/cuda:12.4.1-base-ubuntu22.04","command":["nvidia-smi"],"resources":{"limits":{"nvidia.com/gpu":1}}}]}}'
+   sudo k3s kubectl run gpu-test --rm -it --restart=Never --image=nvidia/cuda:13.5.0-base-ubuntu24.04 --overrides='{"spec":{"runtimeClassName":"nvidia","containers":[{"name":"gpu-test","image":"nvidia/cuda:13.5.0-base-ubuntu24.04","command":["nvidia-smi"],"resources":{"limits":{"nvidia.com/gpu":1}}}]}}'
    ```
 
 ## Prossimi passi: KServe + agentgateway
 
-Versioni e ordine presi dalla [guida agentgateway per KServe](https://agentgateway.dev/docs/kubernetes/latest/integrations/llm/routing/kserve/): Gateway API v1.7.0, Inference Extension v1.6.2, cert-manager v1.21.3, KServe v0.21.0 (modalità Standard, LLMInferenceService), agentgateway v1.8.1.
+Versioni verificate come ultime stabili il 2026-12-04 (release GitHub + chart OCI). Ordine preso dalla [guida agentgateway per KServe](https://agentgateway.dev/docs/kubernetes/latest/integrations/llm/routing/kserve/): Gateway API v1.7.0, Inference Extension v1.6.2, cert-manager v1.21.3, KServe v0.21.0 (modalità Standard, LLMInferenceService), agentgateway v1.8.1.
 
 ### 0. kubeconfig e Helm (una volta sola)
 
