@@ -76,6 +76,7 @@ Al rilancio `helm upgrade kserve-llmisvc-resources` (Helm 4, server-side apply) 
 
 - `nvidia-smi` sull'host restituisce `Driver/library version mismatch` (libreria NVML 595.112): il driver è stato aggiornato, ma il modulo del kernel caricato è ancora quello vecchio. Fix: riavviare, poi `sudo apt-mark hold` sui pacchetti del driver per evitare aggiornamenti automatici.
 - La patch `runtimeClassName: nvidia` sul DaemonSet del device plugin non era stata applicata.
+- Dopo il riavvio: driver 595.112.07 (CUDA 13.2), GPU NVIDIA RTX 4000 SFF Ada da 20 GB. L'immagine di test passa a `nvidia/cuda:13.2.1`, perché la 13.5 richiede un driver più recente. vLLM v0.34.0 è compilato con CUDA 13.0.3, quindi è compatibile.
 
 ## Prossimi passi: GPU
 
@@ -88,7 +89,7 @@ Al rilancio `helm upgrade kserve-llmisvc-resources` (Helm 4, server-side apply) 
    ```
 3. Test:
    ```bash
-   sudo k3s kubectl run gpu-test --rm -it --restart=Never --image=nvidia/cuda:13.5.0-base-ubuntu24.04 --overrides='{"spec":{"runtimeClassName":"nvidia","containers":[{"name":"gpu-test","image":"nvidia/cuda:13.5.0-base-ubuntu24.04","command":["nvidia-smi"],"resources":{"limits":{"nvidia.com/gpu":1}}}]}}'
+   sudo k3s kubectl run gpu-test --rm -it --restart=Never --image=nvidia/cuda:13.2.1-base-ubuntu24.04 --overrides='{"spec":{"runtimeClassName":"nvidia","containers":[{"name":"gpu-test","image":"nvidia/cuda:13.2.1-base-ubuntu24.04","command":["nvidia-smi"],"resources":{"limits":{"nvidia.com/gpu":1}}}]}}'
    ```
 
 ## Prossimi passi: KServe + agentgateway
