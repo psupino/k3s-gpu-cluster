@@ -15,7 +15,7 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Pod di test `nvidia-smi` | ✅ GPU visibile nel pod (RTX 4000 SFF Ada 20 GB) |
 | KServe + agentgateway (Helm) | ✅ installati, script completato, Gateway senza svclb (ClusterIP) |
 | Test `mock-llm` | ⏳ da fare |
-| Gemma 4 12B su GPU | ⏳ da applicare |
+| Gemma 4 12B su GPU | ⏳ download nel PVC con Job, poi deploy da `pvc://` |
 
 ## Diario
 
@@ -138,12 +138,26 @@ Differenze rispetto al manifest di partenza:
 - Rimossi `--dtype auto` (è il default) e `--quantization compressed-tensors` (vLLM la legge da `config.json`).
 - Aggiunto il Namespace `llmisvc`.
 - `securityContext.runAsNonRoot: false` resta necessario: il template KServe imposta `true` e l'immagine vllm-openai gira come root.
-- `initContainers` `storage-initializer`: con il limite di default (1Gi) il download va in `Init:OOMKilled`, sia con hf-xet (anche con 8Gi; con 12Gi poi si è bloccato a 3,7 GB) sia senza. Senza Xet, huggingface_hub 0.32.4 usa hf_transfer, che con `HF_TRANSFER_CONCURRENCY=100` e chunk da 10 MB tiene in memoria circa 1 GB. Fix: `HF_HUB_DISABLE_XET=1` e `HF_HUB_ENABLE_HF_TRANSFER=0`, cioè download HTTP in streaming con la memoria di default. Le env dell'override vincono, perché KServe aggiunge i suoi default HF solo se mancano.
-- `rolloutStrategy: {maxSurge: 0, maxUnavailable: 1}`: con una sola GPU il rolling update di default crea il pod nuovo prima di fermare il vecchio, e uno dei due resta Pending per mancanza di GPU.```bash
+- `uri: pvc://models/gemma-4-12b-qat` invece di `hf://`: il modello si scarica una volta sola nel PVC `models` con un Job, e il pod lo monta in sola lettura, senza storage-initializer. Storia completa nel diario qui sotto.
+- `rolloutStrategy: {maxSurge: 0, maxUnavailable: 1}`: con una sola GPU il rolling update di default crea il pod nuovo prima di fermare il vecchio, e uno dei due resta Pending per mancanza di GPU.
+
+```bash
+kubectl apply -f manifests/models-pvc.yaml
+kubectl apply -f manifests/download-gemma-4-12b.yaml
+kubectl logs -n llmisvc job/download-gemma-4-12b -f        # attendere ls + du finali (~10 GB)
 kubectl apply -f manifests/gemma-4-12b.yaml
-kubectl wait --for=condition=Ready llminferenceservice/gemma-4-12b-qat-gpu -n llmisvc --timeout=30m
+kubectl wait --for=condition=Ready llminferenceservice/gemma-4-12b-qat-gpu -n llmisvc --timeout=15m
 kubectl port-forward -n kserve service/kserve-ingress-gateway 8080:80 &
 curl -s http://localhost:8080/llmisvc/gemma-4-12b-qat-gpu/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"gemma-4-12b","messages":[{"role":"user","content":"Ciao, chi sei?"}]}'
 ```
+
+### 2026-12-04 — Download del modello: da `hf://` nel pod a PVC + Job
+
+- Con `hf://` lo storage-initializer (limite di default 1Gi, invariato da KServe v0.17 a v0.21) va in `Init:OOMKilled`:
+  - con hf-xet (KServe ≥ v0.20 lo aggiorna da 1.1.3 a 1.5.1, #5755; `HF_XET_HIGH_PERFORMANCE=1`) anche con 8Gi; con 12Gi poi il download si è bloccato a 3,7 GB;
+  - senza Xet (`HF_HUB_DISABLE_XET=1`) entra in gioco hf_transfer: 100 chunk da 10 MB in parallelo, circa 1 GB di buffer.
+- Con entrambi spenti (download HTTP in streaming) la memoria basta, ma la velocità è di ~2 MB/s. I file Xet scaricati via HTTP passano da `xet-bridge-us` (`us.aws.cdn.hf.co`), che ricostruisce il file al volo.
+- Misure dall'host: Hetzner Norimberga 114 MB/s; Hugging Face via HTTP (IPv4) 2,1 MB/s; `hf download` con Xet nativo 75 MB/s. Rate limit HF non raggiunto (`ratelimit: r=2998` su `q=3000` per 300 s).
+- Soluzione: PVC `models` (local-path) + Job `download-gemma-4-12b` con `huggingface_hub[hf_xet]==2.5.0` e limite di 12Gi, poi `uri: pvc://models/gemma-4-12b-qat`. Un riavvio di vLLM non riscarica più niente.
