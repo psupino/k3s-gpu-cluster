@@ -13,7 +13,7 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Runtime NVIDIA rilevato | ⏳ da verificare |
 | Device plugin NVIDIA | ⏳ da installare |
 | Pod di test `nvidia-smi` | ⏳ da fare |
-| KServe + agentgateway (Helm) | ✅ installati; Service del Gateway da portare a ClusterIP (rilanciare lo script) |
+| KServe + agentgateway (Helm) | ✅ installati, script completato, Gateway senza svclb (ClusterIP) |
 | Test `mock-llm` | ⏳ da fare |
 
 ## Diario
