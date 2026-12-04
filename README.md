@@ -67,6 +67,8 @@ helm version || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scri
 
 Lanciare [`scripts/02-kserve-agentgateway.sh`](scripts/02-kserve-agentgateway.sh) sul server (`bash 02-kserve-agentgateway.sh`).
 
+**Perché `deploymentMode=Standard`:** il controller di `LLMInferenceService` (KServe v0.21.0, `pkg/controller/v1alpha2/llmisvc`) non legge il deployment mode e non usa Knative Serving: crea sempre `Deployment` (o `LeaderWorkerSet` per il multi-nodo). Il flag finisce solo nella ConfigMap condivisa `inferenceservice-config`, usata dal vecchio `InferenceService`. Il default del chart è `Knative`; lo impostiamo a `Standard` perché Knative non è installato.
+
 Il Service del Gateway è di tipo `LoadBalancer`: con `servicelb` disabilitato resta `<pending>` e **non apre porte sull'host**. È quello che vogliamo. Si accede con `port-forward`.
 
 ### 2. Test con modello finto
