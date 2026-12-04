@@ -139,7 +139,7 @@ Differenze rispetto al manifest di partenza:
 - Aggiunto il Namespace `llmisvc`.
 - `securityContext.runAsNonRoot: false` resta necessario: il template KServe imposta `true` e l'immagine vllm-openai gira come root.
 - `initContainers` `storage-initializer` con `limits.memory: 12Gi`: con il limite di default, e poi anche con 8Gi, il download andava in `Init:OOMKilled`. La memoria cresce con la cache di scrittura del file (10 GB in un solo `model.safetensors`) e con i buffer dei download paralleli di huggingface_hub (hf_xet). Il controller unisce il container con quello che genera (`MergeContainerWithPatch` in `workload_storage.go`). Con Xet il download si è anche bloccato a 3,7 GB; ora l'init container ha `HF_HUB_DISABLE_XET=1` e usa il download HTTP classico. Ipotesi sulla causa: KServe v0.20 ha aggiornato `hf-xet` da 1.1.3 a 1.5.1 (#5755), mentre il limite di default dello storage-initializer è rimasto 1Gi dalla v0.17 in poi.
-```bash
+- `rolloutStrategy: {maxSurge: 0, maxUnavailable: 1}`: con una sola GPU il rolling update di default crea il pod nuovo prima di fermare il vecchio, e uno dei due resta Pending per mancanza di GPU.```bash
 kubectl apply -f manifests/gemma-4-12b.yaml
 kubectl wait --for=condition=Ready llminferenceservice/gemma-4-12b-qat-gpu -n llmisvc --timeout=30m
 kubectl port-forward -n kserve service/kserve-ingress-gateway 8080:80 &

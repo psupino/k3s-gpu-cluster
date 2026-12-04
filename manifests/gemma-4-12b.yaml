@@ -15,6 +15,11 @@ spec:
     uri: hf://google/gemma-4-12B-it-qat-w4a16-ct   # pubblico, non serve token HF
     name: gemma-4-12b
   replicas: 1
+  # Una sola GPU: prima si ferma il pod vecchio, poi parte il nuovo.
+  # Col default (maxSurge 25%) il pod nuovo resta Pending finché il vecchio tiene la GPU.
+  rolloutStrategy:
+    maxSurge: 0
+    maxUnavailable: 1
   template:
     runtimeClassName: nvidia
     # Il controller unisce questo container a quello che genera (stesso nome).
