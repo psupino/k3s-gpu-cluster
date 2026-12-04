@@ -22,15 +22,19 @@ spec:
     maxUnavailable: 1
   template:
     runtimeClassName: nvidia
-    # Il controller unisce questo container a quello che genera (stesso nome).
-    # Con hf-xet (KServe >= v0.20) il download di ~10 GB andava in OOMKilled e poi si bloccava:
-    # si disattiva Xet e si torna al download HTTP (hf_transfer, già attivo in KServe).
-    # Memoria: default di KServe (limit 1Gi). Se torna OOMKilled, aggiungere resources.limits.memory qui.
+    # Il controller unisce questo container a quello che genera (stesso nome); le env qui
+    # vincono sui default HF di KServe (AddDefaultHuggingFaceEnvVars aggiunge solo quelle mancanti).
+    # Con il limite di default (1Gi) entrambi i downloader paralleli vanno in OOMKilled:
+    #   - hf-xet (KServe >= v0.20, HF_XET_HIGH_PERFORMANCE=1)
+    #   - hf_transfer (100 chunk da 10 MB in parallelo, ~1 GB di buffer)
+    # Si spengono entrambi: download HTTP in streaming, poca RAM, più lento.
     initContainers:
       - name: storage-initializer
         env:
-          - name: HF_HUB_DISABLE_XET   # letto da huggingface_hub 0.32.4 in is_xet_available()
+          - name: HF_HUB_DISABLE_XET
             value: "1"
+          - name: HF_HUB_ENABLE_HF_TRANSFER
+            value: "0"
     containers:
       - name: main
         image: vllm/vllm-openai:v0.34.0   # versione fissata: include i parser gemma4
