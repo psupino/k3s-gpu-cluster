@@ -67,6 +67,10 @@ Rilanciando lo script, i CRD Gateway API v1.7.0 sono stati applicati, ma l'apply
 
 cert-manager, KServe e agentgateway sono Running. Il primo `ErrImagePull` di `cr.agentgateway.dev/controller:v1.8.1` era temporaneo: l'immagine esiste, per amd64 e arm64. Il Gateway ha creato un Service `LoadBalancer`; con servicelb attivo, k3s ha lanciato `svclb-kserve-ingress-gateway`, che resta Pending perché la porta 80 dell'host è già occupata da `svclb-traefik`. Se partisse, esporrebbe il Gateway sull'host. Fix nello script: `AgentgatewayParameters` con `service.spec.type: ClusterIP`, referenziato dal Gateway.
 
+### 2026-12-04 — Script non rieseguibile
+
+Al rilancio `helm upgrade kserve-llmisvc-resources` (Helm 4, server-side apply) va in conflitto con `kubectl` sulla CRD `inferencepools`: il passo GAIE con `--force-conflicts` ne aveva preso la proprietà. Lo script si fermava prima di applicare `AgentgatewayParameters`, quindi il Service del Gateway, cancellato a mano, è stato ricreato `LoadBalancer`. Fix: `--force-conflicts` anche su quel `helm upgrade`. Il passo GAIE successivo riporta la CRD alla v1.6.2.
+
 ## Prossimi passi: GPU
 
 1. Runtime: `sudo k3s kubectl get runtimeclass` deve mostrare `nvidia`. Se manca, eseguire `sudo systemctl restart k3s`.

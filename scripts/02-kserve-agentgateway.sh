@@ -35,8 +35,10 @@ echo "==> KServe ${KSERVE_VERSION}"
 kubectl create namespace kserve --dry-run=client -o yaml | kubectl apply -f -
 helm upgrade -i kserve-llmisvc-crd oci://ghcr.io/kserve/charts/kserve-llmisvc-crd \
   --version "${KSERVE_VERSION}" --namespace kserve
+# --force-conflicts (Helm 4): al rilancio la InferencePool CRD è già stata presa da kubectl (passo GAIE sotto),
+# che poi la riporta alla versione definitiva.
 helm upgrade -i kserve-llmisvc-resources oci://ghcr.io/kserve/charts/kserve-llmisvc-resources \
-  --version "${KSERVE_VERSION}" --namespace kserve \
+  --version "${KSERVE_VERSION}" --namespace kserve --force-conflicts \
   --set kserve.controller.deploymentMode=Standard \
   --set kserve.controller.gateway.ingressGateway.enableGatewayApi=true \
   --set kserve.controller.gateway.ingressGateway.createGateway=false \
