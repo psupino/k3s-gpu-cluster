@@ -17,6 +17,13 @@ spec:
   replicas: 1
   template:
     runtimeClassName: nvidia
+    # Il controller unisce questo container a quello che genera (stesso nome):
+    # con il limite di default il download di ~10 GB va in OOMKilled.
+    initContainers:
+      - name: storage-initializer
+        resources:
+          limits:
+            memory: 8Gi
     containers:
       - name: main
         image: vllm/vllm-openai:v0.34.0   # versione fissata: include i parser gemma4
