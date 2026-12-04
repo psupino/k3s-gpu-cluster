@@ -15,6 +15,7 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Pod di test `nvidia-smi` | ⏳ da fare |
 | KServe + agentgateway (Helm) | ✅ installati, script completato, Gateway senza svclb (ClusterIP) |
 | Test `mock-llm` | ⏳ da fare |
+| Gemma 4 12B su GPU | ⏳ manifest pronto, richiede device plugin |
 
 ## Diario
 
@@ -117,3 +118,26 @@ curl -i http://localhost:8080/kserve-test/mock-llm/v1/chat/completions \
 ```
 
 Atteso: `HTTP/1.1 200 OK`.
+
+## Modello reale: Gemma 4 12B su GPU
+
+Manifest: [`manifests/gemma-4-12b.yaml`](manifests/gemma-4-12b.yaml). Prima servono il RuntimeClass `nvidia` e il device plugin (sezione GPU sopra).
+
+Differenze rispetto al manifest di partenza:
+
+- `apiVersion: serving.kserve.io/v1alpha2`, la versione di storage in KServe v0.21.0 (v1alpha1 è ancora servita).
+- `nvidia.com/gpu` invece di `nvidia.com/gpu.shared`: il nome `.shared` esiste solo con il time-slicing configurato nel device plugin.
+- Immagine `vllm/vllm-openai:v0.34.0` invece di `latest`. Questa versione ha `--tool-call-parser gemma4`, `--reasoning-parser gemma4` ed `examples/tool_chat_template_gemma4.jinja`.
+- Chat template con percorso assoluto (`/vllm-workspace/examples/...`).
+- Rimossi `--dtype auto` (è il default) e `--quantization compressed-tensors` (vLLM la legge da `config.json`).
+- Aggiunto il Namespace `llmisvc`.
+- `securityContext.runAsNonRoot: false` resta necessario: il template KServe imposta `true` e l'immagine vllm-openai gira come root.
+
+```bash
+kubectl apply -f manifests/gemma-4-12b.yaml
+kubectl wait --for=condition=Ready llminferenceservice/gemma-4-12b-qat-gpu -n llmisvc --timeout=30m
+kubectl port-forward -n kserve service/kserve-ingress-gateway 8080:80 &
+curl -s http://localhost:8080/llmisvc/gemma-4-12b-qat-gpu/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemma-4-12b","messages":[{"role":"user","content":"Ciao, chi sei?"}]}'
+```
