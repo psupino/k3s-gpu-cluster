@@ -1,10 +1,11 @@
-# Scarica Gemma 4 E2B QAT (~8,4 GB) nel PVC "models" una volta sola, con il client Xet nativo.
-# Via HTTP il download passa dal ponte xet-bridge (~2 MB/s da questo server), con Xet nativo ~75 MB/s.
-# Per riscaricare: kubectl delete job -n llmisvc download-gemma-4-e2b, poi di nuovo apply.
+# Scarica Ministral 3 8B Instruct (FP8) nel PVC "models" una volta sola, con il client Xet nativo.
+# Il repo ha i pesi due volte (formato Mistral + shard HF, ~21 GB): teniamo solo il formato Mistral (~10,4 GB),
+# che è quello che vLLM carica con --load-format mistral.
+# Per riscaricare: kubectl delete job -n llmisvc download-ministral-3-8b, poi di nuovo apply.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: download-gemma-4-e2b
+  name: download-ministral-3-8b
   namespace: llmisvc
 spec:
   backoffLimit: 2
@@ -19,8 +20,9 @@ spec:
           args:
             - >-
               pip install --no-cache-dir -q "huggingface_hub[hf_xet]==2.5.0" "hf-xet==1.8.0" &&
-              hf download google/gemma-4-E2B-it-qat-w4a16-ct --local-dir /models/gemma-4-e2b-qat &&
-              ls -la /models/gemma-4-e2b-qat && du -sh /models/gemma-4-e2b-qat
+              hf download mistralai/Ministral-3-8B-Instruct-2512 --local-dir /models/ministral-3-8b-instruct-2512
+              --exclude "model-*.safetensors" --exclude "model.safetensors.index.json" &&
+              ls -la /models/ministral-3-8b-instruct-2512 && du -sh /models/ministral-3-8b-instruct-2512
           resources:
             requests:
               cpu: "1"
