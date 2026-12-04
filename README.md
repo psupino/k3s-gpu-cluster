@@ -6,14 +6,14 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 
 | Area | Stato |
 |------|-------|
-| Installazione k3s | 🔧 da reinstallare senza `--bind-address` (vedi diario) |
+| Installazione k3s | ✅ reinstallato con i default (traefik e servicelb attivi: 80/443 aperte sull'host) |
 | Firewall (ufw) | ⏳ da attivare: ora è lui a chiudere 6443/10250 |
 | Flannel VXLAN 8472/udp | ⏳ da verificare |
 | Test porte dall'esterno | ⏳ da fare |
 | Runtime NVIDIA rilevato | ⏳ da verificare |
 | Device plugin NVIDIA | ⏳ da installare |
 | Pod di test `nvidia-smi` | ⏳ da fare |
-| KServe + agentgateway (Helm) | ⏳ primo tentativo fallito, da rilanciare dopo il fix |
+| KServe + agentgateway (Helm) | ⏳ secondo tentativo fallito sui CRD Gateway API; script corretto, da rilanciare |
 | Test `mock-llm` | ⏳ da fare |
 
 ## Diario
@@ -56,6 +56,12 @@ sudo ufw allow from 10.43.0.0/16   # service
 sudo ufw default deny incoming
 sudo ufw enable
 ```
+
+### 2026-12-04 — Reinstallazione k3s con i default
+
+Il fix sopra non è stato applicato: k3s è stato reinstallato senza flag. Tutti i pod di `kube-system` ora sono Running. Traefik e servicelb sono attivi, quindi le porte 80/443 sono aperte sull'host, e nessun firewall è ancora attivo.
+
+Rilanciando lo script, i CRD Gateway API v1.7.0 sono stati applicati, ma l'apply della `ValidatingAdmissionPolicy` dello stesso bundle è andato in conflitto con il manager `helm`, cioè l'HelmChart `gateway-api-crd` di k3s. Lo script si è fermato lì. Ora lo script salta i CRD Gateway API se trova quell'HelmChart e lascia che sia k3s a gestirli.
 
 ## Prossimi passi: GPU
 

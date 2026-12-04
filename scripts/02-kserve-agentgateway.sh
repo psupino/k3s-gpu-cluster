@@ -17,8 +17,14 @@ if ! kubectl get --raw /readyz >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Gateway API CRDs ${GATEWAY_API_VERSION}"
-kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml"
+# k3s >= 1.37 installa già i CRD Gateway API (HelmChart kube-system/gateway-api-crd): non toccarli,
+# altrimenti l'apply va in conflitto con il manager "helm" sulla ValidatingAdmissionPolicy.
+if kubectl -n kube-system get helmchart gateway-api-crd >/dev/null 2>&1; then
+  echo "==> Gateway API CRDs gestiti da k3s (bundle $(kubectl get crd gateways.gateway.networking.k8s.io -o jsonpath='{.metadata.annotations.gateway\.networking\.k8s\.io/bundle-version}')), salto"
+else
+  echo "==> Gateway API CRDs ${GATEWAY_API_VERSION}"
+  kubectl apply --server-side -f "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml"
+fi
 
 echo "==> cert-manager ${CERT_MANAGER_VERSION} (webhook certs di KServe)"
 helm upgrade -i cert-manager oci://quay.io/jetstack/charts/cert-manager \
