@@ -20,14 +20,12 @@ spec:
     # Il controller unisce questo container a quello che genera (stesso nome).
     # Con hf-xet (KServe >= v0.20) il download di ~10 GB andava in OOMKilled e poi si bloccava:
     # si disattiva Xet e si torna al download HTTP (hf_transfer, già attivo in KServe).
+    # Memoria: default di KServe (limit 1Gi). Se torna OOMKilled, aggiungere resources.limits.memory qui.
     initContainers:
       - name: storage-initializer
         env:
           - name: HF_HUB_DISABLE_XET   # letto da huggingface_hub 0.32.4 in is_xet_available()
             value: "1"
-        resources:
-          limits:
-            memory: 12Gi
     containers:
       - name: main
         image: vllm/vllm-openai:v0.34.0   # versione fissata: include i parser gemma4
