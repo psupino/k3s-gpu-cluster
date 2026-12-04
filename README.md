@@ -13,6 +13,8 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Runtime NVIDIA rilevato | ⏳ da verificare |
 | Device plugin NVIDIA | ⏳ da installare |
 | Pod di test `nvidia-smi` | ⏳ da fare |
+| KServe + agentgateway (Helm) | ⏳ script pronto, da eseguire |
+| Test `mock-llm` | ⏳ da fare |
 
 ## Diario
 
@@ -48,3 +50,34 @@ Restano da controllare:
    ```bash
    sudo k3s kubectl run gpu-test --rm -it --restart=Never --image=nvidia/cuda:12.4.1-base-ubuntu22.04 --overrides='{"spec":{"runtimeClassName":"nvidia","containers":[{"name":"gpu-test","image":"nvidia/cuda:12.4.1-base-ubuntu22.04","command":["nvidia-smi"],"resources":{"limits":{"nvidia.com/gpu":1}}}]}}'
    ```
+
+## Prossimi passi: KServe + agentgateway
+
+Versioni e ordine presi dalla [guida agentgateway per KServe](https://agentgateway.dev/docs/kubernetes/latest/integrations/llm/routing/kserve/): Gateway API v1.7.0, Inference Extension v1.6.2, cert-manager v1.21.3, KServe v0.21.0 (modalità Standard, LLMInferenceService), agentgateway v1.8.1.
+
+### 0. kubeconfig e Helm (una volta sola)
+
+```bash
+mkdir -p ~/.kube && sudo k3s kubectl config view --raw > ~/.kube/config && chmod 600 ~/.kube/config
+echo 'export KUBECONFIG=~/.kube/config' >> ~/.bashrc && export KUBECONFIG=~/.kube/config
+helm version || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+```
+
+### 1. Installazione
+
+Lanciare [`scripts/02-kserve-agentgateway.sh`](scripts/02-kserve-agentgateway.sh) sul server (`bash 02-kserve-agentgateway.sh`).
+
+Il Service del Gateway è di tipo `LoadBalancer`: con `servicelb` disabilitato resta `<pending>` e **non apre porte sull'host**. È quello che vogliamo. Si accede con `port-forward`.
+
+### 2. Test con modello finto
+
+```bash
+kubectl apply -f manifests/mock-llm.yaml
+kubectl wait --for=condition=Ready llminferenceservice/mock-llm -n kserve-test --timeout=300s
+kubectl port-forward -n kserve service/kserve-ingress-gateway 8080:80 &
+curl -i http://localhost:8080/kserve-test/mock-llm/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"mock-llm","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+Atteso: `HTTP/1.1 200 OK`.
