@@ -10,6 +10,9 @@ CERT_MANAGER_VERSION=v1.21.3
 KSERVE_VERSION=v0.21.0
 AGENTGATEWAY_VERSION=v1.8.1
 
+# Helm 4 usa server-side apply: al rilancio i chart vanno in conflitto con altri manager degli stessi campi
+# (kubectl sulla CRD InferencePool, il controller KServe che normalizza le CPU). --force-conflicts riafferma i valori del chart.
+
 # Senza kubeconfig kubectl ripiega su localhost:8080 e fallisce a metà: fermarsi subito.
 if ! kubectl get --raw /readyz >/dev/null 2>&1; then
   echo "ERRORE: kubectl non raggiunge il cluster. Prepara il kubeconfig (README, passo 0):" >&2
@@ -27,18 +30,16 @@ else
 fi
 
 echo "==> cert-manager ${CERT_MANAGER_VERSION} (webhook certs di KServe)"
-helm upgrade -i cert-manager oci://quay.io/jetstack/charts/cert-manager \
+helm upgrade -i --force-conflicts cert-manager oci://quay.io/jetstack/charts/cert-manager \
   --version "${CERT_MANAGER_VERSION}" --namespace cert-manager --create-namespace \
   --set crds.enabled=true --wait
 
 echo "==> KServe ${KSERVE_VERSION}"
 kubectl create namespace kserve --dry-run=client -o yaml | kubectl apply -f -
-helm upgrade -i kserve-llmisvc-crd oci://ghcr.io/kserve/charts/kserve-llmisvc-crd \
+helm upgrade -i --force-conflicts kserve-llmisvc-crd oci://ghcr.io/kserve/charts/kserve-llmisvc-crd \
   --version "${KSERVE_VERSION}" --namespace kserve
-# --force-conflicts (Helm 4): al rilancio la InferencePool CRD è già stata presa da kubectl (passo GAIE sotto),
-# che poi la riporta alla versione definitiva.
-helm upgrade -i kserve-llmisvc-resources oci://ghcr.io/kserve/charts/kserve-llmisvc-resources \
-  --version "${KSERVE_VERSION}" --namespace kserve --force-conflicts \
+helm upgrade -i --force-conflicts kserve-llmisvc-resources oci://ghcr.io/kserve/charts/kserve-llmisvc-resources \
+  --version "${KSERVE_VERSION}" --namespace kserve \
   --set kserve.controller.deploymentMode=Standard \
   --set kserve.controller.gateway.ingressGateway.enableGatewayApi=true \
   --set kserve.controller.gateway.ingressGateway.createGateway=false \
@@ -50,7 +51,7 @@ helm upgrade -i kserve-llmisvc-resources oci://ghcr.io/kserve/charts/kserve-llmi
   --set kserve.controller.gateway.localGateway.gateway="" \
   --set kserve.controller.gateway.localGateway.gatewayService=""
 kubectl rollout status deployment/llmisvc-controller-manager --namespace kserve --timeout=240s
-helm upgrade -i kserve-runtime-configs oci://ghcr.io/kserve/charts/kserve-runtime-configs \
+helm upgrade -i --force-conflicts kserve-runtime-configs oci://ghcr.io/kserve/charts/kserve-runtime-configs \
   --version "${KSERVE_VERSION}" --namespace kserve \
   --set kserve.llmisvcConfigs.enabled=true
 
@@ -59,9 +60,9 @@ echo "==> Gateway API Inference Extension CRDs ${GAIE_VERSION}"
 kubectl apply --server-side --force-conflicts -f "https://github.com/kubernetes-sigs/gateway-api-inference-extension/releases/download/${GAIE_VERSION}/manifests.yaml"
 
 echo "==> agentgateway ${AGENTGATEWAY_VERSION}"
-helm upgrade -i agentgateway-crds oci://cr.agentgateway.dev/charts/agentgateway-crds \
+helm upgrade -i --force-conflicts agentgateway-crds oci://cr.agentgateway.dev/charts/agentgateway-crds \
   --version "${AGENTGATEWAY_VERSION}" --namespace agentgateway-system --create-namespace
-helm upgrade -i agentgateway oci://cr.agentgateway.dev/charts/agentgateway \
+helm upgrade -i --force-conflicts agentgateway oci://cr.agentgateway.dev/charts/agentgateway \
   --version "${AGENTGATEWAY_VERSION}" --namespace agentgateway-system \
   --set inferenceExtension.enabled=true
 

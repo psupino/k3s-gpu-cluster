@@ -69,7 +69,7 @@ cert-manager, KServe e agentgateway sono Running. Il primo `ErrImagePull` di `cr
 
 ### 2026-12-04 — Script non rieseguibile
 
-Al rilancio `helm upgrade kserve-llmisvc-resources` (Helm 4, server-side apply) va in conflitto con `kubectl` sulla CRD `inferencepools`: il passo GAIE con `--force-conflicts` ne aveva preso la proprietà. Lo script si fermava prima di applicare `AgentgatewayParameters`, quindi il Service del Gateway, cancellato a mano, è stato ricreato `LoadBalancer`. Fix: `--force-conflicts` anche su quel `helm upgrade`. Il passo GAIE successivo riporta la CRD alla v1.6.2.
+Al rilancio `helm upgrade kserve-llmisvc-resources` (Helm 4, server-side apply) va in conflitto con `kubectl` sulla CRD `inferencepools`: il passo GAIE con `--force-conflicts` ne aveva preso la proprietà. Lo script si fermava prima di applicare `AgentgatewayParameters`, quindi il Service del Gateway, cancellato a mano, è stato ricreato `LoadBalancer`. Primo fix: `--force-conflicts` solo su quel `helm upgrade`. Al lancio successivo è fallito `kserve-runtime-configs`, in conflitto con il controller KServe (`manager`), che normalizza le CPU nelle `LLMInferenceServiceConfig`. Fix definitivo: `--force-conflicts` su tutti gli `helm upgrade`. I valori del chart vengono riaffermati e il passo GAIE riporta la CRD InferencePool alla v1.6.2.
 
 ## Prossimi passi: GPU
 
