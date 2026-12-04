@@ -13,7 +13,7 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Runtime NVIDIA rilevato | ⏳ da verificare |
 | Device plugin NVIDIA | ⏳ da installare |
 | Pod di test `nvidia-smi` | ⏳ da fare |
-| KServe + agentgateway (Helm) | ⏳ secondo tentativo fallito sui CRD Gateway API; script corretto, da rilanciare |
+| KServe + agentgateway (Helm) | ✅ installati; Service del Gateway da portare a ClusterIP (rilanciare lo script) |
 | Test `mock-llm` | ⏳ da fare |
 
 ## Diario
@@ -63,6 +63,10 @@ Il fix sopra non è stato applicato: k3s è stato reinstallato senza flag. Tutti
 
 Rilanciando lo script, i CRD Gateway API v1.7.0 sono stati applicati, ma l'apply della `ValidatingAdmissionPolicy` dello stesso bundle è andato in conflitto con il manager `helm`, cioè l'HelmChart `gateway-api-crd` di k3s. Lo script si è fermato lì. Ora lo script salta i CRD Gateway API se trova quell'HelmChart e lascia che sia k3s a gestirli.
 
+### 2026-12-04 — Script completato, svclb del Gateway in Pending
+
+cert-manager, KServe e agentgateway sono Running. Il primo `ErrImagePull` di `cr.agentgateway.dev/controller:v1.8.1` era temporaneo: l'immagine esiste, per amd64 e arm64. Il Gateway ha creato un Service `LoadBalancer`; con servicelb attivo, k3s ha lanciato `svclb-kserve-ingress-gateway`, che resta Pending perché la porta 80 dell'host è già occupata da `svclb-traefik`. Se partisse, esporrebbe il Gateway sull'host. Fix nello script: `AgentgatewayParameters` con `service.spec.type: ClusterIP`, referenziato dal Gateway.
+
 ## Prossimi passi: GPU
 
 1. Runtime: `sudo k3s kubectl get runtimeclass` deve mostrare `nvidia`. Se manca, eseguire `sudo systemctl restart k3s`.
@@ -95,7 +99,7 @@ Lanciare [`scripts/02-kserve-agentgateway.sh`](scripts/02-kserve-agentgateway.sh
 
 **Perché `deploymentMode=Standard`:** il controller di `LLMInferenceService` (KServe v0.21.0, `pkg/controller/v1alpha2/llmisvc`) non legge il deployment mode e non usa Knative Serving: crea sempre `Deployment` (o `LeaderWorkerSet` per il multi-nodo). Il flag finisce solo nella ConfigMap condivisa `inferenceservice-config`, usata dal vecchio `InferenceService`. Il default del chart è `Knative`; lo impostiamo a `Standard` perché Knative non è installato.
 
-Il Service del Gateway è di tipo `LoadBalancer`: con `servicelb` disabilitato resta `<pending>` e **non apre porte sull'host**. È quello che vogliamo. Si accede con `port-forward`.
+Il Service del Gateway è forzato a `ClusterIP` (`AgentgatewayParameters` `clusterip-only`, collegato dal Gateway con `infrastructure.parametersRef`). Così non apre porte sull'host nemmeno con `servicelb` attivo. Si accede con `port-forward`.
 
 ### 2. Test con modello finto
 

@@ -64,7 +64,18 @@ helm upgrade -i agentgateway oci://cr.agentgateway.dev/charts/agentgateway \
   --set inferenceExtension.enabled=true
 
 echo "==> Gateway condiviso kserve-ingress-gateway"
+# Service ClusterIP invece di LoadBalancer: con servicelb attivo, un LoadBalancer aprirebbe la porta 80 sull'host.
 kubectl apply -f - <<EOF
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: clusterip-only
+  namespace: kserve
+spec:
+  service:
+    spec:
+      type: ClusterIP
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -75,6 +86,10 @@ spec:
   infrastructure:
     labels:
       serving.kserve.io/gateway: kserve-ingress-gateway
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: clusterip-only
   listeners:
     - name: http
       protocol: HTTP
