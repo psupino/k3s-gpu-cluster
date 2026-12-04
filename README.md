@@ -10,12 +10,12 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Firewall (ufw) | ⏳ da attivare: ora è lui a chiudere 6443/10250 |
 | Flannel VXLAN 8472/udp | ⏳ da verificare |
 | Test porte dall'esterno | ⏳ da fare |
-| Runtime NVIDIA rilevato | ⏳ da verificare |
-| Device plugin NVIDIA | ⏳ da installare |
-| Pod di test `nvidia-smi` | ⏳ da fare |
+| Runtime NVIDIA rilevato | ✅ RuntimeClass `nvidia` presente |
+| Device plugin NVIDIA | ✅ v0.20.2 con `runtimeClassName: nvidia` |
+| Pod di test `nvidia-smi` | ✅ GPU visibile nel pod (RTX 4000 SFF Ada 20 GB) |
 | KServe + agentgateway (Helm) | ✅ installati, script completato, Gateway senza svclb (ClusterIP) |
 | Test `mock-llm` | ⏳ da fare |
-| Gemma 4 12B su GPU | ⏳ manifest pronto, richiede device plugin |
+| Gemma 4 12B su GPU | ⏳ da applicare |
 
 ## Diario
 
