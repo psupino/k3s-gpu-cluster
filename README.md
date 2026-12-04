@@ -15,7 +15,8 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Pod di test `nvidia-smi` | ✅ GPU visibile nel pod (RTX 4000 SFF Ada 20 GB) |
 | KServe + agentgateway (Helm) | ✅ installati, script completato, Gateway senza svclb (ClusterIP) |
 | Test `mock-llm` | ⏳ da fare |
-| Gemma 4 12B su GPU | ⏳ da applicare |
+| Gemma 4 12B su GPU | ✅ risponde via Gateway (`hf://`, download HTTP lento) |
+| Gemma 4 E2B da PVC | ⏳ manifest pronti |
 
 ## Diario
 
@@ -146,4 +147,26 @@ kubectl port-forward -n kserve service/kserve-ingress-gateway 8080:80 &
 curl -s http://localhost:8080/llmisvc/gemma-4-12b-qat-gpu/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"gemma-4-12b","messages":[{"role":"user","content":"Ciao, chi sei?"}]}'
+```
+
+## Modello da PVC: Gemma 4 E2B
+
+Stessa famiglia e stesso formato del 12B (QAT w4a16, `compressed-tensors`, parser `gemma4`), ~8,4 GB. Il modello non si scarica nel pod: un Job lo scarica una volta sola nel PVC `models` con Xet nativo (~75 MB/s), poi il servizio lo legge con `uri: pvc://models/gemma-4-e2b-qat`.
+
+- [`manifests/models-pvc.yaml`](manifests/models-pvc.yaml): PVC `models` (local-path, condiviso da tutti i modelli in `llmisvc`).
+- [`manifests/download-gemma-4-e2b.yaml`](manifests/download-gemma-4-e2b.yaml): Job di download (`huggingface_hub[hf_xet]==2.5.0`, limite 12Gi).
+- [`manifests/gemma-4-e2b.yaml`](manifests/gemma-4-e2b.yaml): LLMInferenceService, senza override dello storage-initializer.
+
+C'è una sola GPU: prima di avviare l'E2B va tolto il 12B.
+
+```bash
+kubectl apply -f manifests/models-pvc.yaml
+kubectl apply -f manifests/download-gemma-4-e2b.yaml
+kubectl logs -n llmisvc job/download-gemma-4-e2b -f          # attendere ls + du finali (~8 GB)
+kubectl delete llminferenceservice -n llmisvc gemma-4-12b-qat-gpu
+kubectl apply -f manifests/gemma-4-e2b.yaml
+kubectl wait --for=condition=Ready llminferenceservice/gemma-4-e2b-qat-gpu -n llmisvc --timeout=15m
+GW=$(kubectl get svc -n kserve kserve-ingress-gateway -o jsonpath='{.spec.clusterIP}')
+curl -sS http://$GW/llmisvc/gemma-4-e2b-qat-gpu/v1/chat/completions -H "Content-Type: application/json" \
+  -d '{"model":"gemma-4-e2b","messages":[{"role":"user","content":"Ciao! In una frase: chi sei?"}],"max_tokens":200}'
 ```

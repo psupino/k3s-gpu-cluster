@@ -1,0 +1,18 @@
+# Volume per i pesi dei modelli, sul disco del nodo (local-path di k3s).
+# Deve stare nello stesso namespace degli LLMInferenceService che lo usano: uri pvc://models/<cartella>.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llmisvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: models
+  namespace: llmisvc
+spec:
+  accessModes: ["ReadWriteOnce"]   # nodo singolo: più pod sullo stesso nodo possono montarlo
+  storageClassName: local-path     # WaitForFirstConsumer: resta Pending finché un pod non lo usa
+  resources:
+    requests:
+      storage: 100Gi   # ponytail: local-path non applica il limite, conta il disco libero del nodo

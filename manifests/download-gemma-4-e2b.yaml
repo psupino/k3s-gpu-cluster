@@ -1,0 +1,36 @@
+# Scarica Gemma 4 E2B QAT (~8,4 GB) nel PVC "models" una volta sola, con il client Xet nativo.
+# Via HTTP il download passa dal ponte xet-bridge (~2 MB/s da questo server), con Xet nativo ~75 MB/s.
+# Per riscaricare: kubectl delete job -n llmisvc download-gemma-4-e2b, poi di nuovo apply.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: download-gemma-4-e2b
+  namespace: llmisvc
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400   # il pod (e la cache Xet nel suo filesystem) sparisce dopo un giorno
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: download
+          image: python:3.12-slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - >-
+              pip install --no-cache-dir -q "huggingface_hub[hf_xet]==2.5.0" "hf-xet==1.8.0" &&
+              hf download google/gemma-4-E2B-it-qat-w4a16-ct --local-dir /models/gemma-4-e2b-qat &&
+              ls -la /models/gemma-4-e2b-qat && du -sh /models/gemma-4-e2b-qat
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 12Gi   # Xet tiene in RAM i pezzi in transito
+          volumeMounts:
+            - name: models
+              mountPath: /models
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: models
