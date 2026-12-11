@@ -24,6 +24,8 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Verifica automatica delle trace (giudici LLM) | ⏳ da testare |
 | Trace associate agli utenti | ⏳ da testare |
 | Guardrail (agentgateway, MLflow AI Gateway) | ⏳ da esplorare |
+| Scoperta automatica dei problemi (Issue Detection MLflow) | ⏳ da testare |
+| Experiment MLflow per agent/ambiente (header del Collector) | ⏳ da indagare |
 
 ## Diario
 
@@ -313,7 +315,7 @@ Note:
 
 1. **Verifica automatica dei problemi nelle trace.** Candidati in MLflow:
    - giudici LLM automatici (scheda Judges dell'experiment), eseguiti su ogni nuova trace o sessione;
-   - Issue Detection, che raggruppa i problemi ricorrenti in issue con le trace di riferimento.
+   - Issue Detection, che raggruppa i problemi ricorrenti in issue con le trace di riferimento (dettagli al punto 4).
 
    Entrambi chiamano un LLM tramite l'AI Gateway di MLflow: endpoint verso agentgateway/KServe, con `MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true` e `MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES=http,https` sul deployment MLflow. Issue Detection richiede anche i job in background attivi sul server MLflow. Da verificare:
    - i giudici predefiniti che leggono domanda e risposta a livello di trace le trovano vuote (span radice senza testo): servono giudici che leggono gli span (giudici sui tool, giudici personalizzati sull'intera trace);
@@ -337,3 +339,14 @@ Note:
      1. regole deterministiche in agentgateway (regex, PII): sono già sul percorso e costano meno di 1 ms;
      2. regole semantiche (argomenti fuori ambito, tono, sicurezza) prima come giudici sulle trace in MLflow, per misurarle e tararle;
      3. blocco in linea con giudice LLM solo dove serve: AI Gateway di MLflow sul percorso, oppure webhook di agentgateway verso un piccolo servizio giudice, che lascia agentgateway come unico punto di passaggio.
+4. **Scoperta automatica dei problemi (Issue Detection di MLflow, pulsante "Detect Issues" nella lista delle trace).** A differenza dei giudici, non serve definire prima cosa controllare: un LLM analizza un campione di trace (input, output, span, tool call, tempi, errori, feedback) e raggruppa i fallimenti ricorrenti in issue, ciascuna con descrizione, causa probabile, gravità, categorie e trace di riferimento. Aree predefinite: correttezza, latenza, esecuzione (tool falliti, errori), aderenza alle istruzioni, pertinenza, sicurezza, costo; si possono aggiungere categorie e priorità proprie. Le issue si gestiscono come Open, Resolved, Not an issue (le false segnalazioni non vengono riproposte); ognuna ha un prompt pronto per farla correggere a un agente di coding. Si lancia a mano o con una pianificazione giornaliera o settimanale, filtrando le trace per tag o metadati. Requisiti: backend SQL (SQLite va bene), job in background attivi sul server MLflow (più i task periodici per le pianificazioni) e un modello tramite chiave di un provider o endpoint dell'AI Gateway. Da verificare:
+   - con quale modello: è un compito impegnativo e con un modello piccolo come Gemma 12B i risultati potrebbero essere scarsi; un provider esterno invece riceve il contenuto delle trace (prompt, risposte, output dei tool);
+   - il costo: ogni analisi consuma token (la UI mostra una stima prima di partire e lo storico riporta il costo di ogni esecuzione);
+   - il contesto di conversazione: MLflow lo usa quando le trace hanno un ID di sessione, già valorizzato dal Collector (`session.id`);
+   - se ha senso solo dopo aver accumulato trace reali degli agent: lanciata ogni tanto, indica dove Gemma sbaglia senza dover scrivere prima i casi di test.
+5. **Header `x-mlflow-experiment-id` nel Collector.** L'endpoint OTLP di MLflow richiede l'ID dell'experiment in un header, e nel Collector l'header è fisso per exporter ([`otel-collector-values.yaml`](otel/otel-collector-values.yaml), oggi `"1"`): tutte le trace di tutti gli agent finiscono nell'experiment `kagent-agents`. Da indagare:
+   - experiment separati per agent o per ambiente (test, CI, produzione): un `routing` connector nel Collector su un attributo di risorsa (`gen_ai.main_agent.id`, nel formato `<namespace>/<agent>`, oppure `service.name`) e un exporter `otlp_http` per experiment, ognuno con il proprio header;
+   - in alternativa un solo experiment, distinguendo agent e ambienti con tag o metadati e filtri nella UI;
+   - l'ID è numerico e assegnato da MLflow: se l'experiment viene ricreato (o il database SQLite perso), l'ID cambia e il Collector va aggiornato. Da capire se conviene creare gli experiment in modo riproducibile (script o API) e tenere gli ID in un solo posto;
+   - vincolo per i test in CI con propagazione del contesto: gli span del wrapper di test e quelli di kagent si uniscono nella stessa trace solo se finiscono nello stesso experiment;
+   - l'header opzionale `X-MLFLOW-WORKSPACE`, se in MLflow si attivano i workspace.
