@@ -1,0 +1,17 @@
+# Values da aggiungere alla release Helm di kagent 1.x (helm upgrade --reuse-values -f questo-file).
+# Presuppone il Collector installato nel namespace "telemetry" con fullnameOverride: otel-collector.
+
+config:
+  telemetry:
+    traces:                     # trace del controller kagent (inizio di ogni richiesta)
+      endpoint: http://otel-collector.telemetry.svc.cluster.local:4317
+      protocol: grpc
+
+  runtimeDefaults:
+    telemetry:
+      # prompt, risposte e system prompt negli span: senza, MLflow vede solo struttura, tempi e token.
+      # Attenzione: sul runtime "kagent" argomenti e risultati dei tool finiscono nelle trace SEMPRE.
+      captureContent: true
+      traces:                   # trace di ogni agente (il blocco del controller non si propaga)
+        endpoint: http://otel-collector.telemetry.svc.cluster.local:4317
+        protocol: grpc

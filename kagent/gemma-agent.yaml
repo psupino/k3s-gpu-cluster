@@ -1,15 +1,28 @@
 # Primo agent: runtime nativo kagent (Harness kagent-default, creata dall'installazione)
 # con Gemma 4 12B da KServe (ModelConfig default-model-config).
+# Tool: solo k8s_get_resources dal server MCP integrato di kagent (RemoteMCPServer kagent-tool-server),
+# per elencare le risorse del cluster in sola lettura.
 apiVersion: api.kagent.dev/v1alpha3
 kind: AgentTemplate
 metadata:
   name: gemma-assistant
   namespace: kagent
 spec:
-  description: Assistente su Gemma 4 12B servito da KServe
+  description: Assistente su Gemma 4 12B servito da KServe, con lettura delle risorse Kubernetes
   modelConfig:
     name: default-model-config
-  systemPrompt: Sei un assistente conciso. Rispondi in italiano.
+  systemPrompt: |-
+    Sei un assistente conciso. Rispondi in italiano.
+    Hai accesso in sola lettura al cluster Kubernetes tramite il tool k8s_get_resources.
+    Usalo per rispondere a domande su cosa gira nel cluster (pod, deployment, servizi, namespace, ...)
+    invece di rispondere a memoria. Se una domanda non si può risolvere con i tuoi tool, dillo.
+  tools:
+    - mcp:
+        server:
+          kind: RemoteMCPServer
+          name: kagent-tool-server
+        tools:
+          - k8s_get_resources
 ---
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent

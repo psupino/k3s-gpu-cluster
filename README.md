@@ -18,6 +18,7 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Gemma 4 12B su GPU | ✅ risponde via Gateway (`hf://`, download HTTP lento) |
 | Ministral 3 8B da PVC | ⏳ manifest pronti |
 | kagent 1.0.1 + Agent Substrate 1.0.0 | ✅ installati con `kagent install`; agent su Gemma via KServe, UI via tunnel SSH |
+| Tool `k8s_get_resources` su `gemma-assistant` | ⏳ manifest pronti, `kagent-tools` in sola lettura |
 
 ## Diario
 
@@ -211,4 +212,32 @@ UI dal proprio PC, senza esporre porte: port-forward su `localhost` del server d
 
 ```bash
 ssh -L 8082:localhost:8082 psupino@<IP-server> kubectl --kubeconfig .kube/config port-forward -n kagent svc/kagent-ui 8082:8080
+```
+
+### Tool: elenco delle risorse Kubernetes
+
+`gemma-assistant` ha un solo tool, `k8s_get_resources`, preso dal server MCP integrato di kagent (`kagent-tools`, registrato come RemoteMCPServer `kagent-tool-server`). Il binding sta in `spec.tools` dell'AgentTemplate ([`gemma-agent.yaml`](kagent/gemma-agent.yaml)): l'agent vede solo i tool elencati lì.
+
+Di default `kagent-tools` registra anche tool di scrittura (`shell`) e la sua ServiceAccount è `cluster-admin`. In [`kagent-values.yaml`](kagent/kagent-values.yaml) il server è ridotto al provider Kubernetes in sola lettura: `--read-only` toglie i tool di scrittura, `rbac.readOnly` sostituisce `cluster-admin` con un ClusterRole di soli `get/list/watch` (Secret esclusi).
+
+Applicazione (sul server):
+
+```bash
+cd ~/k3s-gpu-cluster/kagent
+kubectl get remotemcpserver -n kagent    # kagent-tool-server deve essere ACCEPTED=True
+export KAGENT_VERSION=$(helm get metadata kagent -n kagent -o json | jq -r .version)
+helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --version "$KAGENT_VERSION" --reuse-values -f kagent-values.yaml --wait
+kubectl apply -f gemma-agent.yaml
+kubectl get agent gemma-assistant -n kagent -o jsonpath='{.status.desiredRevision}{"\t"}{.status.latestSuccessfulRevision}{"\n"}'   # i due valori devono coincidere
+```
+
+- Una Session resta sulla revisione da cui è nata: per usare il tool serve una sessione nuova.
+- kagent non controlla che i nomi dei tool esistano sul server: un nome sbagliato produce un agent che non chiama mai il tool. Elenco dei tool disponibili: `kubectl get remotemcpserver kagent-tool-server -n kagent -o jsonpath='{range .status.discoveredTools[*]}{.name}{"\n"}{end}'`.
+- L'egress di Substrate consente da solo l'host del server MCP collegato all'AgentTemplate.
+
+Prova:
+
+```bash
+export SESSION_ID=$(kagent agent session create --agent gemma-assistant -o json | jq -r '.session.id')
+kagent agent invoke --session $SESSION_ID --task "Quali pod girano nel namespace kagent?"
 ```

@@ -1,0 +1,68 @@
+# Values per il chart Helm open-telemetry/opentelemetry-collector (chart 0.184.3, Collector 0.166.0).
+# Ruolo: riceve le trace OTLP di kagent e inoltra a MLflow solo quelle delle richieste agli agenti.
+#
+# Destinazione: servizio mlflow-mlflow (namespace mlflow), experiment "kagent-agents" (ID 1).
+
+mode: deployment
+fullnameOverride: otel-collector          # servizio: otel-collector.<namespace>.svc.cluster.local
+
+image:
+  # serve l'immagine "contrib" per i processor filter, transform e tail_sampling
+  repository: otel/opentelemetry-collector-contrib
+
+resources:
+  limits:
+    memory: 512Mi                         # memory_limiter usa l'80% di questo valore
+
+config:
+  processors:
+    # kagent scrive uno span gRPC TaskStore per ogni chunk in streaming: è rumore e gonfia le trace.
+    # Si filtra sul nome dello span (in kagent v1.0.1 il servizio è kagent.runtime.v1.TaskStoreService).
+    filter/kagent_taskstore:
+      error_mode: ignore
+      traces:
+        span:
+          - IsMatch(span.name, "TaskStoreService/")
+
+    # Il controller kagent crea una trace per ogni chiamata gRPC (la UI lo interroga di continuo).
+    # Si tengono solo le trace che contengono una richiesta a un agente: span con l'ID della
+    # conversazione o span invoke_agent. Le condizioni sono in OR.
+    tail_sampling:
+      decision_wait: 30s                  # attesa dal primo span della trace prima di decidere
+      decision_cache:
+        sampled_cache_size: 10000         # gli span che arrivano dopo la decisione seguono la trace tenuta
+      policies:
+        - name: solo-richieste-agenti
+          type: ottl_condition
+          ottl_condition:
+            error_mode: ignore
+            span:
+              - attributes["gen_ai.conversation.id"] != nil
+              - IsMatch(name, "^invoke_agent")
+
+    # MLflow raggruppa i turni di una conversazione su session.id,
+    # kagent scrive l'ID della conversazione in gen_ai.conversation.id.
+    transform/session:
+      error_mode: ignore
+      trace_statements:
+        - set(span.attributes["session.id"], span.attributes["gen_ai.conversation.id"]) where span.attributes["gen_ai.conversation.id"] != nil
+
+  exporters:
+    otlp_http/mlflow:
+      endpoint: http://mlflow-mlflow.mlflow.svc.cluster.local:5000   # l'exporter aggiunge da solo /v1/traces
+      headers:
+        x-mlflow-experiment-id: "1"       # experiment "kagent-agents"
+        # se MLflow ha l'autenticazione attiva, aggiungere qui l'header Authorization
+      compression: gzip
+
+    debug:
+      verbosity: basic                    # una riga per batch nei log del Collector, utile per verificare
+
+  service:
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, filter/kagent_taskstore, tail_sampling, transform/session, batch]
+        exporters: [otlp_http/mlflow, debug]
+      # la pipeline metrics di default del chart stampa le metriche interne ogni 10s nei log: la togliamo
+      metrics: null

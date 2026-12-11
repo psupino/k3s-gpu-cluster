@@ -8,3 +8,13 @@ providers:
     config:
       baseUrl: http://kserve-ingress-gateway.kserve.svc.cluster.local/llmisvc/gemma-4-12b-qat-gpu/v1
       apiFormat: chatCompletions  # la CLI imposta "responses" (per gpt-5-mini)
+
+# Server MCP integrato (kagent-tools, RemoteMCPServer kagent-tool-server) in sola lettura.
+# Di default registra anche tool di scrittura (shell) e la sua ServiceAccount è cluster-admin.
+# Le due impostazioni sono indipendenti e servono entrambe.
+kagent-tools:
+  tools:
+    enabledTools: [k8s]           # solo il provider Kubernetes (niente helm, istio, argo, ...)
+    args: ["--read-only"]         # non registra i tool di scrittura
+  rbac:
+    readOnly: true                # ClusterRole con soli get/list/watch al posto di cluster-admin (Secret esclusi)
