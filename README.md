@@ -18,7 +18,12 @@ Diario delle attività sul cluster k3s a nodo singolo, configurato senza esporre
 | Gemma 4 12B su GPU | ✅ risponde via Gateway (`hf://`, download HTTP lento) |
 | Ministral 3 8B da PVC | ⏳ manifest pronti |
 | kagent 1.0.1 + Agent Substrate 1.0.0 | ✅ installati con `kagent install`; agent su Gemma via KServe, UI via tunnel SSH |
-| Tool `k8s_get_resources` su `gemma-assistant` | ⏳ manifest pronti, `kagent-tools` in sola lettura |
+| Tool `k8s_get_resources` su `gemma-assistant` | ✅ Gemma chiama il tool (parser `gemma4`), `kagent-tools` in sola lettura |
+| MLflow | ✅ namespace `mlflow`, SQLite su PVC, experiment `kagent-agents` (ID 1); `MLFLOW_SERVER_ALLOWED_HOSTS` da riportare nei values Helm |
+| Trace kagent → Collector → MLflow | ✅ una trace per richiesta (tail_sampling), sessione valorizzata |
+| Verifica automatica delle trace (giudici LLM) | ⏳ da testare |
+| Trace associate agli utenti | ⏳ da testare |
+| Guardrail (agentgateway, MLflow AI Gateway) | ⏳ da esplorare |
 
 ## Diario
 
@@ -241,3 +246,94 @@ Prova:
 export SESSION_ID=$(kagent agent session create --agent gemma-assistant -o json | jq -r '.session.id')
 kagent agent invoke --session $SESSION_ID --task "Quali pod girano nel namespace kagent?"
 ```
+
+Risultato della prova: Gemma sceglie `k8s_get_resources` con argomenti corretti (`resource_type: pod`, `all_namespaces: true`) e risponde dall'output del tool. Due osservazioni dalla trace:
+
+- La seconda chiamata al modello (risposta finale) occupa quasi tutto il tempo: ~37 s su ~40 s, 5,9K token, perché Gemma rilegge l'output completo di kubectl e lo riscrive pod per pod. Chiedere nel system prompt di riassumere (conteggi per namespace, solo i pod non `Running`) la accorcerebbe. Con `all_namespaces` l'output cresce con il cluster e consuma il contesto (`--max-model-len 16384`).
+- Nella risposta Gemma ha cambiato le maiuscole di un nome di pod (`...-VMq7w` invece di `...-vmq7w`): un errore di copia che un controllo automatico (nomi citati = nomi nell'output del tool) può intercettare.
+
+## Osservabilità: trace degli agent in MLflow
+
+Le trace OpenTelemetry di kagent arrivano in MLflow passando da un OpenTelemetry Collector. Nessun SDK o codice negli agent: solo configurazione.
+
+```
+kagent controller + agent ──OTLP gRPC──► Collector (namespace telemetry) ──OTLP HTTP──► MLflow /v1/traces (experiment kagent-agents)
+```
+
+File in [`otel/`](otel/):
+
+- [`otel-collector-values.yaml`](otel/otel-collector-values.yaml): valori per il chart `open-telemetry/opentelemetry-collector` (chart 0.184.3, Collector contrib 0.166.0).
+- [`kagent-telemetry-values.yaml`](otel/kagent-telemetry-values.yaml): telemetria della release kagent (controller e runtime degli agent verso il Collector, `captureContent: true`).
+
+### MLflow
+
+MLflow è nel namespace `mlflow`, Service `mlflow-mlflow:5000`, una replica, backend SQLite (`sqlite:////mlflow/mlflow.db`) sul PVC `mlflow-mlflow`. Experiment `kagent-agents`, ID `1`.
+
+- L'endpoint OTLP `/v1/traces` funziona solo con un backend SQL: con lo store su file risponde 501.
+- Di default MLflow accetta solo Host `localhost` o IP privati e rifiuta con 403 ("Invalid Host header") le richieste del Collector, che lo chiama per nome. Fix applicato con `kubectl set env` (fuori da Helm: va riportato nei values del chart MLflow, altrimenti il prossimo upgrade lo toglie):
+
+```bash
+kubectl set env deploy/mlflow-mlflow -n mlflow MLFLOW_SERVER_ALLOWED_HOSTS='localhost,localhost:*,127.0.0.1,127.0.0.1:*,mlflow-mlflow.mlflow.svc.cluster.local,mlflow-mlflow.mlflow.svc.cluster.local:*,10.*'
+# verifica dall'interno del cluster: deve rispondere 200
+kubectl run curl-test -n mlflow --rm -i --restart=Never --image=curlimages/curl -- curl -s -o /dev/null -w "%{http_code}\n" "http://mlflow-mlflow.mlflow.svc.cluster.local:5000/api/2.0/mlflow/experiments/get?experiment_id=1"
+```
+
+### Collector e kagent
+
+Applicazione (sul server):
+
+```bash
+cd ~/k3s-gpu-cluster
+helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts && helm repo update
+helm upgrade --install otel-collector open-telemetry/opentelemetry-collector -n telemetry --create-namespace -f otel/otel-collector-values.yaml
+export KAGENT_VERSION=$(helm get metadata kagent -n kagent -o json | jq -r .version)
+helm upgrade kagent oci://ghcr.io/kagent-dev/kagent/helm/kagent -n kagent --version "$KAGENT_VERSION" --reuse-values -f otel/kagent-telemetry-values.yaml --wait
+kubectl get agents -n kagent -o custom-columns=NAME:.metadata.name,DESIRED:.status.desiredRevision,LATEST:.status.latestSuccessfulRevision
+```
+
+Cosa fa il Collector:
+
+- `filter/kagent_taskstore`: scarta gli span gRPC `TaskStoreService/*` (uno per chunk in streaming). In kagent 1.0.1 il servizio è `kagent.runtime.v1.TaskStoreService`: il filtro dell'esempio agentevals (`kagent.api.v1alpha1...`) non scatterebbe, quindi si filtra sul nome dello span.
+- `tail_sampling`: tiene solo le trace che contengono una richiesta a un agent (span con `gen_ai.conversation.id` o `invoke_agent`). Senza, ogni chiamata gRPC al controller (la UI lo interroga di continuo, i runtime scaricano configurazione e salvano stato) diventava una trace: ~100 trace vuote per una domanda. Le trace arrivano in MLflow con ~30 s di ritardo (`decision_wait`).
+- `transform/session`: copia `gen_ai.conversation.id` in `session.id`, l'attributo da cui MLflow ricava la sessione.
+- `metrics: null`: toglie la pipeline di metriche di default del chart, che stampava ogni 10 s nei log.
+
+Note:
+
+- La telemetria entra nella revisione dell'Agent: serve una sessione nuova dopo ogni cambio. Il `helm upgrade ... --reuse-values` del tool conserva questi valori.
+- Con `captureContent: true` prompt e risposte finiscono in MLflow. Sul runtime `kagent` argomenti e risultati dei tool ci finiscono comunque, anche con `captureContent: false`.
+- Substrate e agentgateway non mandano telemetria. Per questo nella trace la parte dell'agent compare come seconda radice `SendStreamingMessage`: manca lo span del router di Substrate che la collega al controller.
+
+### Cosa si vede in MLflow
+
+- Lista delle trace: Session, Tokens, Duration e State sono valorizzati; Input e Output restano vuoti. MLflow li prende solo dallo span radice, che è la chiamata gRPC del controller e non ha testo (verificato nel codice di MLflow 3.18.1).
+- Dentro la trace: `generate_content gemma-4-12b` (tipo LLM) ha in input tutta la storia inviata al modello e in output la risposta o le chiamate ai tool; `execute_tool <tool>` (tipo TOOL) ha argomenti e risultato. Una domanda con un tool produce almeno due `generate_content`: il primo sceglie il tool, l'ultimo scrive la risposta.
+
+## Note finali: da testare
+
+1. **Verifica automatica dei problemi nelle trace.** Candidati in MLflow:
+   - giudici LLM automatici (scheda Judges dell'experiment), eseguiti su ogni nuova trace o sessione;
+   - Issue Detection, che raggruppa i problemi ricorrenti in issue con le trace di riferimento.
+
+   Entrambi chiamano un LLM tramite l'AI Gateway di MLflow: endpoint verso agentgateway/KServe, con `MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS=true` e `MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES=http,https` sul deployment MLflow. Issue Detection richiede anche i job in background attivi sul server MLflow. Da verificare:
+   - i giudici predefiniti che leggono domanda e risposta a livello di trace le trovano vuote (span radice senza testo): servono giudici che leggono gli span (giudici sui tool, giudici personalizzati sull'intera trace);
+   - Gemma che giudica sé stessa tende a essere indulgente: meglio un modello diverso;
+   - i giudici vanno tarati su qualche decina di trace etichettate a mano prima di fidarsi dei loro voti;
+   - per errori oggettivi (tool giusto, argomenti, nomi copiati male) un controllo deterministico è più affidabile di un giudice.
+2. **Associare le trace all'utente che ha fatto la richiesta.** kagent scrive l'utente autenticato nell'attributo `user.id` degli span di ogni richiesta, e MLflow lo copia nei metadati della trace (`mlflow.trace.user`). Da verificare:
+   - che `user.id` compaia negli Attributes degli span e la trace mostri l'utente;
+   - quale identità arriva oggi: senza un login vero nella UI di kagent è probabilmente un utente di default, non la persona. Per avere utenti reali serve l'autenticazione davanti a kagent (il chart include oauth2-proxy per un provider OIDC);
+   - eventuali filtri e viste per utente in MLflow.
+3. **Guardrail sul traffico verso il modello.** Da esplorare:
+   - **agentgateway** (già davanti a KServe): prompt guard configurabili con `AgentgatewayPolicy` su richieste e risposte. Livelli in ordine di costo: regex (pattern propri o predefiniti per PII come email, carte di credito, numeri di telefono; rifiuto o mascheramento), moderazione tramite modello, webhook verso un servizio di moderazione proprio (che può rifiutare o riscrivere). I guard sulle risposte non agiscono sulle risposte in streaming senza `promptGuard.streaming`: da verificare se kagent chiama il modello in streaming. Controllare la documentazione della versione installata (v1.8.1): gli esempi cambiano tra versioni;
+   - cosa già limita le azioni degli agent: tool in sola lettura con binding esplicito (`kagent-tools`), egress di Substrate limitato alle destinazioni ricavate dall'AgentTemplate, sandbox gVisor;
+   - come verificare l'effetto dei guardrail: richieste bloccate o mascherate visibili nelle trace (aggiungendo la telemetria di agentgateway) e casi di test dedicati (prompt injection, richiesta di dati sensibili).
+   - **MLflow AI Gateway**: guardrail basati su giudici LLM per endpoint (tipi Safety, PII Detection, Custom con istruzioni in linguaggio naturale), prima (Pre-LLM) o dopo (Post-LLM) la chiamata al modello, con azione Block (HTTP 400 con la motivazione del giudice) o Sanitize (mascheramento). Agiscono solo sul traffico che passa dal gateway di MLflow: oggi gli agent chiamano agentgateway, quindi bisognerebbe puntare il `baseUrl` del ModelConfig a `/gateway/mlflow/v1`. Conseguenze da valutare:
+     - MLflow (una replica, SQLite) diventa obbligatorio per ogni chiamata al modello: se è giù, gli agent si fermano;
+     - ogni guardrail è una chiamata LLM in più per ogni chiamata al modello (almeno due per domanda con tool), sulla stessa GPU se il giudice è Gemma;
+     - il Pre-LLM rivaluta ogni volta tutta la storia inviata da kagent, compresi gli output dei tool (contesto crescente, falsi positivi);
+     - i Post-LLM non girano sulle risposte in streaming; da verificare come reagisce l'agent a un 400 a metà conversazione.
+   - **Guardrail e giudici sulle trace sono complementari**: il guardrail previene in linea (latenza e rischio di bloccare il traffico), il giudice sulle trace rileva dopo senza toccare gli utenti. Ordine proposto:
+     1. regole deterministiche in agentgateway (regex, PII): sono già sul percorso e costano meno di 1 ms;
+     2. regole semantiche (argomenti fuori ambito, tono, sicurezza) prima come giudici sulle trace in MLflow, per misurarle e tararle;
+     3. blocco in linea con giudice LLM solo dove serve: AI Gateway di MLflow sul percorso, oppure webhook di agentgateway verso un piccolo servizio giudice, che lascia agentgateway come unico punto di passaggio.
